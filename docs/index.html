@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitPay — Public Proof of Payment for Stellar Invoices</title>
+<meta name="description" content="Create a Stellar testnet payment link + SEP-0007 QR code. Anyone can publicly verify on Horizon whether the invoice was paid.">
+<style>
+  :root { --bg:#0b1020; --card:#151b33; --ink:#eef1ff; --mut:#9aa6d6; --acc:#ffd166; --ok:#2ee6a8; --bad:#ff7b7b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:640px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:28px; margin:8px 0 4px; }
+  h2 { margin:4px 0 8px; }
+  .sub { color:var(--mut); margin:0 0 20px; line-height:1.5; }
+  .card { background:var(--card); border:1px solid #26305c; border-radius:16px; padding:20px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:14px 0 6px; }
+  input { width:100%; padding:12px; border-radius:10px; border:1px solid #2c3870; background:#0e1430; color:var(--ink); font-size:15px; }
+  button, .btn { display:block; margin-top:18px; width:100%; padding:14px; border:0; border-radius:12px;
+    background:var(--acc); color:#1a1400; font-size:16px; font-weight:700; cursor:pointer; text-align:center; text-decoration:none; }
+  button.ghost, .btn.ghost { background:transparent; color:var(--acc); border:1px solid var(--acc); }
+  button.small { width:auto; margin-top:8px; padding:8px 14px; font-size:13px; }
+  .mono { font-family:ui-monospace,monospace; font-size:12.5px; word-break:break-all; }
+  .row { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+  .qrwrap { background:#fff; border-radius:12px; padding:10px; line-height:0; }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-weight:700; font-size:13px; }
+  .net { background:#26305c; color:var(--acc); vertical-align:middle; margin-left:8px; }
+  .paid { background:#0d3b2e; color:var(--ok); }
+  .checking { background:#26305c; color:var(--ink); }
+  .unpaid { background:#3b2e0d; color:var(--acc); }
+  .unknown { background:#3b0d0d; color:var(--bad); }
+  .err { color:var(--bad); }
+  .amount { font-size:34px; font-weight:800; }
+  a { color:var(--acc); }
+  .hidden { display:none; }
+  pre { white-space:pre-wrap; font-size:12.5px; color:var(--mut); }
+  .note { color:var(--mut); font-size:13px; line-height:1.5; }
+  footer { color:var(--mut); font-size:12.5px; line-height:1.6; margin-top:24px; }
+  table.detail { border-collapse:collapse; margin-top:10px; font-size:13.5px; }
+  table.detail td { padding:4px 14px 4px 0; vertical-align:top; }
+  table.detail td:first-child { color:var(--mut); white-space:nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🪐 OrbitPay <span class="badge net">Stellar Testnet</span></h1>
+  <p class="sub">Create a Stellar payment link in seconds. Share it anywhere — the payer
+  opens it in any Stellar wallet (SEP-0007), and <b>anyone</b> can publicly verify
+  on Horizon whether the invoice was paid. No login, no wallet-connect for the receiver.
+  This live demo runs on the <b>Stellar testnet</b> — testnet XLM/USDC only, no real funds.</p>
+
+  <!-- Create view (home) -->
+  <section id="create" class="card hidden">
+    <h2>Create a payment link</h2>
+    <label for="destination">Receiver Stellar address (G…, 56 chars)</label>
+    <input id="destination" placeholder="G..." autocomplete="off" spellcheck="false">
+    <label for="asset">Asset</label>
+    <select id="asset" style="width:100%;padding:12px;border-radius:10px;border:1px solid #2c3870;background:#0e1430;color:var(--ink);font-size:15px">
+      <option value="XLM">XLM (native)</option>
+      <option value="USDC">USDC (testnet — receiver needs a trustline)</option>
+    </select>
+    <label for="amount">Amount (up to 7 decimals)</label>
+    <input id="amount" inputmode="decimal" placeholder="10" autocomplete="off">
+    <label for="memo">Memo / invoice id (max 28 bytes)</label>
+    <input id="memo" placeholder="invoice-001" autocomplete="off">
+    <label for="label">Label (optional)</label>
+    <input id="label" placeholder="Design work, December" autocomplete="off">
+    <button id="createBtn" type="button">Generate link + QR</button>
+    <p id="createErr" class="err"></p>
+    <div id="result" class="hidden">
+      <div class="row">
+        <div class="qrwrap"><canvas id="qr" width="180" height="180" aria-label="Payment QR code"></canvas></div>
+        <div style="flex:1;min-width:220px">
+          <label>Share link (pay + verify page)</label>
+          <p class="mono"><a id="shareLink" href="#"></a></p>
+          <button id="copyShare" class="ghost small" type="button">Copy share link</button>
+          <label>SEP-0007 wallet URI</label>
+          <p class="mono" id="sep7"></p>
+          <button id="copySep7" class="ghost small" type="button">Copy SEP-0007 URI</button>
+        </div>
+      </div>
+      <p class="note">Send the share link to your payer. The same page shows ✓ PAID
+      (verified live against Horizon testnet) once a matching payment lands.</p>
+    </div>
+    <hr style="border:0;border-top:1px solid #26305c;margin:24px 0 4px">
+    <p class="note">Just want to see it work? This demo invoice was really paid on
+    Stellar testnet (1.5 XLM, memo <span class="mono">orbitpay-demo-1</span>) —
+    the page verifies it live against Horizon, nothing is hard-coded.</p>
+    <a id="demoBtn" class="btn ghost" href="#">Try the live demo invoice (1.5 XLM) →</a>
+    <p class="note" style="margin-top:14px">Or the USDC demo invoice, also really paid on
+    testnet (1 USDC, memo <span class="mono">orbitpay-usdc-1</span>):</p>
+    <a id="demoUsdcBtn" class="btn ghost" href="#">Try the live USDC demo invoice →</a>
+  </section>
+
+  <!-- Pay / verify view -->
+  <section id="pay" class="card hidden">
+    <h2 id="payLabel">Payment request</h2>
+    <div class="amount"><span id="payAmount"></span> <span id="payAsset">XLM</span></div>
+    <p class="note">Network: <b>Stellar Testnet</b> (testnet assets, no real funds)</p>
+    <label>To</label><p class="mono" id="payTo"></p>
+    <label>Memo / invoice id</label><p class="mono" id="payMemo">—</p>
+    <p id="payErr" class="err"></p>
+    <div class="row">
+      <div class="qrwrap"><canvas id="payQr" width="180" height="180" aria-label="Payment QR code"></canvas></div>
+      <div style="flex:1;min-width:220px">
+        <p>Scan with a Stellar wallet, or open the SEP-0007 URI:</p>
+        <p class="mono"><a id="paySep7" href="#">web+stellar:pay?…</a></p>
+        <p>Status: <span id="status" class="badge checking">CHECKING…</span></p>
+        <p class="note" id="statusNote">Querying Horizon testnet…</p>
+      </div>
+    </div>
+    <div id="paidDetail" class="hidden">
+      <table class="detail">
+        <tr><td>Network</td><td>Stellar Testnet</td></tr>
+        <tr><td>Amount paid</td><td id="dAmount"></td></tr>
+        <tr><td>Memo match</td><td id="dMemo"></td></tr>
+        <tr><td>From</td><td class="mono" id="dFrom"></td></tr>
+        <tr><td>Paid at</td><td id="dTime"></td></tr>
+        <tr><td>Tx hash</td><td class="mono"><a id="dTx" target="_blank" rel="noopener" href="#"></a></td></tr>
+      </table>
+    </div>
+    <button class="ghost" id="recheck" type="button">Re-check payment on Horizon</button>
+    <label for="hash">Or verify a specific transaction hash</label>
+    <input id="hash" placeholder="64-char tx hash" autocomplete="off" spellcheck="false">
+    <button class="ghost" id="verifyHash" type="button">Verify hash</button>
+    <pre id="verifyOut"></pre>
+    <p class="note"><a href="./">← Create your own payment link</a></p>
+  </section>
+
+  <footer>
+    Static page, no backend, no keys: the invoice lives entirely in the URL and
+    payment status is read live from
+    <span class="mono">horizon-testnet.stellar.org</span>.
+    QR codes are generated in your browser with the vendored
+    <a href="https://github.com/kazuhikoarase/qrcode-generator" target="_blank" rel="noopener">qrcode-generator</a>
+    library by Kazuhiko Arase (MIT license, see <span class="mono">qrcode.js</span> header) —
+    no external QR API or CDN.
+  </footer>
+</main>
+<script src="qrcode.js"></script>
+<script>
+"use strict";
+const HORIZON = "https://horizon-testnet.stellar.org";
+const EXPLORER_TX = "https://stellar.expert/explorer/testnet/tx/";
+const PAGE_LIMIT = 50;      // transactions per Horizon page
+const MAX_PAGES = 10;       // scan at most 10 pages = 500 most recent txs
+const POLL_MS = 15000;      // re-check interval while UNPAID / UNKNOWN
+const USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+const DEMO = {
+  to: "GADGYZQJAL4Z5VKCE6EVKGIRU6JMZUMYSMZQP4WNLE7GSYE5KEDFDFXX",
+  amount: "1.5",
+  memo: "orbitpay-demo-1",
+  label: "OrbitPay live demo invoice"
+};
+const DEMO_USDC = {
+  to: "GCMRJYGLSBWVQYVBQHQ2TTDKKN4ILTYB5ZTOAJTRA3NJNOYTSNB6XBOF",
+  amount: "1", memo: "orbitpay-usdc-1", label: "OrbitPay live USDC demo invoice",
+  asset_code: "USDC", asset_issuer: USDC_ISSUER
+};
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+
+// ---- validation (mirrors orbitpay.py) ----
+const validAddress = a => /^G[A-Z2-7]{55}$/.test(a || "");
+const validAmount = a => /^\d+(\.\d{1,7})?$/.test(a || "") && Number(a) > 0;
+const memoBytes = m => new TextEncoder().encode(m || "").length;
+const validMemo = m => memoBytes(m) <= 28;
+
+function validate(to, amount, memo) {
+  const errors = [];
+  if (!validAddress(to)) errors.push("Receiver address must be a Stellar public key (G…, 56 chars).");
+  if (!validAmount(amount)) errors.push("Amount must be a positive amount with up to 7 decimals.");
+  if (!validMemo(memo)) errors.push("Memo must be at most 28 bytes (Stellar MEMO_TEXT limit); this one is " + memoBytes(memo) + " bytes.");
+  return errors;
+}
+
+// Exact decimal comparison in stroops (1 XLM = 10^7 stroops), no float rounding.
+function toStroops(amount) {
+  const [whole, frac = ""] = String(amount).split(".");
+  return BigInt(whole) * 10000000n + BigInt((frac + "0000000").slice(0, 7) || "0");
+}
+
+function sep7Uri(to, amount, memo, label, assetCode, assetIssuer) {
+  const p = new URLSearchParams({ destination: to, amount: amount });
+  if (assetCode && assetCode !== "XLM") { p.set("asset_code", assetCode); p.set("asset_issuer", assetIssuer || USDC_ISSUER); }
+  if (memo) { p.set("memo", memo); p.set("memo_type", "MEMO_TEXT"); }
+  if (label) p.set("msg", label.slice(0, 300));
+  return "web+stellar:pay?" + p.toString();
+}
+
+function shareLink(to, amount, memo, label, assetCode, assetIssuer) {
+  const p = new URLSearchParams({ to: to, amount: amount });
+  if (assetCode && assetCode !== "XLM") { p.set("asset_code", assetCode); p.set("asset_issuer", assetIssuer || USDC_ISSUER); }
+  if (memo) p.set("memo", memo);
+  if (label) p.set("label", label);
+  return location.origin + location.pathname + "?" + p.toString();
+}
+
+// Render a QR code onto a canvas with the vendored qrcode-generator (MIT).
+function drawQr(canvas, text) {
+  const qr = qrcode(0, "M");           // typeNumber 0 = auto-detect size
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const quiet = 2, size = 180;
+  const cell = Math.floor(size / (n + quiet * 2));
+  const dim = cell * (n + quiet * 2);
+  canvas.width = dim; canvas.height = dim;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, dim, dim);
+  ctx.fillStyle = "#000000";
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++)
+      if (qr.isDark(r, c))
+        ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const old = btn.textContent; btn.textContent = "Copied ✓";
+    setTimeout(() => { btn.textContent = old; }, 1500);
+  } catch (e) { /* clipboard unavailable; user can copy manually */ }
+}
+
+// ---- Horizon verification ----
+// Returns one of:
+//   { state:"PAID", tx, payment, scanned }
+//   { state:"UNPAID", scanned, accountMissing }
+//   { state:"UNKNOWN", error, scanned }
+async function checkPayment(to, amount, memo, assetCode, assetIssuer) {
+  const native = !assetCode || assetCode === "XLM";
+  const need = toStroops(amount);
+  let url = HORIZON + "/accounts/" + encodeURIComponent(to) +
+            "/transactions?order=desc&limit=" + PAGE_LIMIT;
+  let scanned = 0, opsChecked = 0;
+  for (let page = 0; page < MAX_PAGES && url; page++) {
+    let resp;
+    try { resp = await fetch(url, { headers: { Accept: "application/json" } }); }
+    catch (e) { return { state: "UNKNOWN", error: "Network error querying Horizon: " + e.message, scanned }; }
+    if (resp.status === 404)
+      return { state: "UNPAID", scanned, accountMissing: true };
+    if (!resp.ok)
+      return { state: "UNKNOWN", error: "Horizon returned HTTP " + resp.status, scanned };
+    const data = await resp.json();
+    const records = (data._embedded && data._embedded.records) || [];
+    for (const tx of records) {
+      scanned++;
+      if (!tx.successful) continue;
+      if (memo && (tx.memo || "") !== memo) continue;
+      if (!memo && opsChecked >= PAGE_LIMIT) continue;  // bound op lookups when no memo filter
+      opsChecked++;
+      let opsResp;
+      try {
+        opsResp = await fetch(HORIZON + "/transactions/" + tx.hash + "/operations?limit=50",
+                              { headers: { Accept: "application/json" } });
+      } catch (e) { return { state: "UNKNOWN", error: "Network error querying Horizon: " + e.message, scanned }; }
+      if (!opsResp.ok)
+        return { state: "UNKNOWN", error: "Horizon returned HTTP " + opsResp.status + " for tx operations", scanned };
+      const ops = ((await opsResp.json())._embedded || {}).records || [];
+      const payment = ops.find(op =>
+        op.type === "payment" && op.to === to &&
+        (native ? op.asset_type === "native"
+                : op.asset_code === assetCode && op.asset_issuer === (assetIssuer || USDC_ISSUER)) &&
+        toStroops(op.amount) >= need);
+      if (payment) return { state: "PAID", tx, payment, scanned };
+    }
+    const next = data._links && data._links.next && data._links.next.href;
+    url = (records.length === PAGE_LIMIT && next && next.startsWith(HORIZON)) ? next : null;
+  }
+  return { state: "UNPAID", scanned, accountMissing: false };
+}
+
+async function verifyHash(hash, to, amount, memo, assetCode, assetIssuer) {
+  const native = !assetCode || assetCode === "XLM";
+  hash = (hash || "").trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hash)) return { found: false, error: "tx hash must be 64 hex characters" };
+  let txResp, opsResp;
+  try {
+    txResp = await fetch(HORIZON + "/transactions/" + hash, { headers: { Accept: "application/json" } });
+    if (!txResp.ok) return { found: false, tx_hash: hash, error: "Horizon HTTP " + txResp.status };
+    opsResp = await fetch(HORIZON + "/transactions/" + hash + "/operations?limit=50",
+                          { headers: { Accept: "application/json" } });
+    if (!opsResp.ok) return { found: false, tx_hash: hash, error: "Horizon HTTP " + opsResp.status };
+  } catch (e) { return { found: false, tx_hash: hash, error: "Network error: " + e.message }; }
+  const tx = await txResp.json();
+  const ops = ((await opsResp.json())._embedded || {}).records || [];
+  const payments = ops.filter(op => op.type === "payment").map(op => ({
+    from: op.from, to: op.to, amount: op.amount,
+    asset: op.asset_type === "native" ? "XLM" : op.asset_code, asset_issuer: op.asset_issuer || ""
+  }));
+  const need = toStroops(amount);
+  return {
+    found: true, network: "Stellar Testnet", tx_hash: hash,
+    successful: tx.successful, ledger: tx.ledger, created_at: tx.created_at,
+    memo: tx.memo || "", memo_type: tx.memo_type, payments,
+    matches_expected: Boolean(tx.successful &&
+      (!memo || (tx.memo || "") === memo) &&
+      payments.some(p => p.to === to && (native ? p.asset === "XLM" : p.asset === assetCode && p.asset_issuer === (assetIssuer || USDC_ISSUER)) && toStroops(p.amount) >= need)),
+    explorer_url: EXPLORER_TX + hash
+  };
+}
+
+// ---- views ----
+if (q.get("to") && q.get("amount")) {
+  $("pay").classList.remove("hidden");
+  const to = q.get("to"), amount = q.get("amount"),
+        memo = q.get("memo") || "", label = q.get("label") || "",
+        assetCode = q.get("asset_code") || "XLM", assetIssuer = q.get("asset_issuer") || "";
+  $("payAsset").textContent = assetCode;
+  if (label) $("payLabel").textContent = label;
+  $("payAmount").textContent = amount;
+  $("payTo").textContent = to;
+  $("payMemo").textContent = memo || "—";
+  const errors = validate(to, amount, memo);
+  const uri = sep7Uri(to, amount, memo, label, assetCode, assetIssuer);
+  $("paySep7").textContent = uri; $("paySep7").href = uri;
+  if (errors.length) {
+    $("payErr").textContent = "Invalid invoice parameters: " + errors.join(" ");
+    $("status").textContent = "UNKNOWN"; $("status").className = "badge unknown";
+    $("statusNote").textContent = "Fix the link parameters and reload.";
+  } else {
+    drawQr($("payQr"), uri);
+    let timer = null, checking = false;
+    async function check() {
+      if (checking) return; checking = true;
+      $("status").textContent = "CHECKING…"; $("status").className = "badge checking";
+      $("statusNote").textContent = "Querying Horizon testnet…";
+      const r = await checkPayment(to, amount, memo, assetCode, assetIssuer);
+      checking = false;
+      if (r.state === "PAID") {
+        $("status").textContent = "✓ PAID"; $("status").className = "badge paid";
+        $("statusNote").textContent =
+          "Verified against Horizon · match found within the " + r.scanned +
+          " most recent transaction" + (r.scanned === 1 ? "" : "s") + " scanned" +
+          " · Horizon pagination · scan limit " + (PAGE_LIMIT * MAX_PAGES) +
+          ". Historical testnet transaction — independently verifiable on Horizon.";
+        $("dAmount").textContent = r.payment.amount + " " + assetCode + " (invoice: " + amount + " " + assetCode + ")";
+        $("dMemo").textContent = memo
+          ? "✓ memo \"" + (r.tx.memo || "") + "\" matches invoice id"
+          : "no memo on invoice (matched on destination + amount)";
+        $("dFrom").textContent = r.payment.from;
+        $("dTime").textContent = r.tx.created_at;
+        $("dTx").textContent = r.tx.hash;
+        $("dTx").href = EXPLORER_TX + r.tx.hash;
+        $("paidDetail").classList.remove("hidden");
+        if (timer) { clearInterval(timer); timer = null; }
+      } else if (r.state === "UNPAID") {
+        $("status").textContent = "UNPAID"; $("status").className = "badge unpaid";
+        $("statusNote").textContent = r.accountMissing
+          ? "Receiver account not found on Stellar testnet yet — no payment can have landed. Re-checking every " + (POLL_MS / 1000) + "s."
+          : "No matching payment in the receiver's " + r.scanned + " most recent transaction" +
+            (r.scanned === 1 ? "" : "s") + " (scan window: up to " + (PAGE_LIMIT * MAX_PAGES) +
+            "). Re-checking every " + (POLL_MS / 1000) + "s.";
+      } else {
+        $("status").textContent = "UNKNOWN"; $("status").className = "badge unknown";
+        $("statusNote").textContent = "Could not verify right now: " + r.error +
+          ". This does not mean unpaid — re-checking every " + (POLL_MS / 1000) + "s.";
+      }
+    }
+    $("recheck").onclick = check;
+    check();
+    timer = setInterval(check, POLL_MS);
+  }
+  $("verifyHash").onclick = async () => {
+    $("verifyOut").textContent = "Checking Horizon testnet…";
+    const r = await verifyHash($("hash").value, to, amount, memo, assetCode, assetIssuer);
+    $("verifyOut").textContent = JSON.stringify(r, null, 2);
+  };
+} else {
+  $("create").classList.remove("hidden");
+  $("demoBtn").href = shareLink(DEMO.to, DEMO.amount, DEMO.memo, DEMO.label);
+  $("demoUsdcBtn").href = shareLink(DEMO_USDC.to, DEMO_USDC.amount, DEMO_USDC.memo, DEMO_USDC.label, DEMO_USDC.asset_code, DEMO_USDC.asset_issuer);
+  $("createBtn").onclick = () => {
+    const to = $("destination").value.trim(), amount = $("amount").value.trim(),
+          memo = $("memo").value.trim(), label = $("label").value.trim(),
+          assetCode = $("asset").value, assetIssuer = assetCode === "USDC" ? USDC_ISSUER : "";
+    const errors = validate(to, amount, memo);
+    $("createErr").textContent = errors.join(" ");
+    if (errors.length) { $("result").classList.add("hidden"); return; }
+    const link = shareLink(to, amount, memo, label, assetCode, assetIssuer);
+    const uri = sep7Uri(to, amount, memo, label, assetCode, assetIssuer);
+    $("shareLink").textContent = link; $("shareLink").href = link;
+    $("sep7").textContent = uri;
+    drawQr($("qr"), uri);
+    $("result").classList.remove("hidden");
+    $("copyShare").onclick = () => copyText(link, $("copyShare"));
+    $("copySep7").onclick = () => copyText(uri, $("copySep7"));
+  };
+}
+</script>
+</body>
+</html>

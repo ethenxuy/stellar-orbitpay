@@ -72,6 +72,9 @@ class Handler(BaseHTTPRequestHandler):
             amount=str(body.get("amount", "")).strip(),
             memo=str(body.get("memo", "")).strip(),
             label=str(body.get("label", "")).strip(),
+            memo_hash=bool(body.get("memo_hash", False)),
+            asset_code=str(body.get("asset_code", "XLM")).strip() or "XLM",
+            asset_issuer=str(body.get("asset_issuer", "")).strip(),
         )
         errors = req.validate()
         if errors:
@@ -86,7 +89,10 @@ class Handler(BaseHTTPRequestHandler):
         expected = None
         if qs.get("to") and qs.get("amount"):
             expected = PaymentRequest(
-                destination=qs["to"], amount=qs["amount"], memo=qs.get("memo", "")
+                destination=qs["to"], amount=qs["amount"], memo=qs.get("memo", ""),
+                memo_hash=qs.get("memo_hash", "") in ("1", "true", "True"),
+                asset_code=qs.get("asset_code", "XLM") or "XLM",
+                asset_issuer=qs.get("asset_issuer", ""),
             )
             if expected.validate():
                 self._json(400, {"errors": expected.validate()})
