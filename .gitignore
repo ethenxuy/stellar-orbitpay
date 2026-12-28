@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+# testnet secret keys must never be committed (demo keeps them outside the repo)
+*keys*.json
+.env

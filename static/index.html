@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitPay — Stellar payment links anyone can verify</title>
+<style>
+  :root { --bg:#0b1020; --card:#151b33; --ink:#eef1ff; --mut:#9aa6d6; --acc:#ffd166; --ok:#2ee6a8; --bad:#ff7b7b; }
+  * { box-sizing:border-box; } body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:640px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:28px; margin:8px 0 4px; } .sub { color:var(--mut); margin:0 0 20px; line-height:1.5; }
+  .card { background:var(--card); border:1px solid #26305c; border-radius:16px; padding:20px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:14px 0 6px; }
+  input { width:100%; padding:12px; border-radius:10px; border:1px solid #2c3870; background:#0e1430; color:var(--ink); font-size:15px; }
+  button { margin-top:18px; width:100%; padding:14px; border:0; border-radius:12px; background:var(--acc); color:#1a1400; font-size:16px; font-weight:700; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--acc); border:1px solid var(--acc); }
+  .mono { font-family:ui-monospace,monospace; font-size:12.5px; word-break:break-all; }
+  .row { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+  .qr { background:#fff; border-radius:12px; padding:8px; width:180px; height:180px; }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-weight:700; font-size:13px; }
+  .paid { background:#0d3b2e; color:var(--ok); } .unpaid { background:#3b2e0d; color:var(--acc); } .err { color:var(--bad); }
+  .amount { font-size:34px; font-weight:800; } a { color:var(--acc); }
+  .hidden { display:none; } pre { white-space:pre-wrap; font-size:12.5px; color:var(--mut); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🪐 OrbitPay</h1>
+  <p class="sub">Create a Stellar payment link in seconds. Share it anywhere — the payer
+  opens it in any Stellar wallet (SEP-0007), and <b>anyone</b> can publicly verify
+  on Horizon whether the invoice was paid. No login, no wallet-connect for the receiver.
+  Running on <b>Stellar testnet</b>.</p>
+
+  <!-- Create view -->
+  <section id="create" class="card hidden">
+    <h2>Create a payment link</h2>
+    <label>Receiver Stellar address (G…)</label>
+    <input id="destination" placeholder="G..." autocomplete="off">
+    <label>Amount (XLM)</label>
+    <input id="amount" type="number" step="0.0000001" min="0" placeholder="10">
+    <label>Memo / invoice id (max 28 bytes)</label>
+    <input id="memo" placeholder="invoice-001" maxlength="28">
+    <label>Label (optional)</label>
+    <input id="label" placeholder="Design work, December">
+    <button id="createBtn">Generate link + QR</button>
+    <p id="createErr" class="err"></p>
+    <div id="result" class="hidden">
+      <div class="row">
+        <img id="qr" class="qr" alt="Payment QR code">
+        <div style="flex:1;min-width:220px">
+          <label>Share link (pay + verify page)</label>
+          <p class="mono" id="shareLink"></p>
+          <label>SEP-0007 wallet URI</label>
+          <p class="mono" id="sep7"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pay / verify view -->
+  <section id="pay" class="card hidden">
+    <h2 id="payLabel">Payment request</h2>
+    <div class="amount"><span id="payAmount"></span> XLM</div>
+    <label>To</label><p class="mono" id="payTo"></p>
+    <label>Memo / invoice id</label><p class="mono" id="payMemo">—</p>
+    <div class="row">
+      <img id="payQr" class="qr" alt="Payment QR code">
+      <div style="flex:1;min-width:220px">
+        <p>Scan with a Stellar wallet, or open the SEP-0007 URI:</p>
+        <p class="mono"><a id="paySep7" href="#">web+stellar:pay?…</a></p>
+        <p>Status: <span id="status" class="badge unpaid">checking…</span></p>
+        <p class="mono" id="txInfo"></p>
+      </div>
+    </div>
+    <button class="ghost" id="recheck">Re-check payment on Horizon</button>
+    <label>Or verify a specific transaction hash</label>
+    <input id="hash" placeholder="64-char tx hash" autocomplete="off">
+    <button class="ghost" id="verifyHash">Verify hash</button>
+    <pre id="verifyOut"></pre>
+  </section>
+</main>
+<script>
+const q = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const sep7 = (to, amount, memo, label) => {
+  const p = new URLSearchParams({destination: to, amount});
+  if (memo) { p.set('memo', memo); p.set('memo_type', 'MEMO_TEXT'); }
+  if (label) p.set('msg', label);
+  return 'web+stellar:pay?' + p;
+};
+
+if (q.get('to') && q.get('amount')) {
+  $('pay').classList.remove('hidden');
+  const to = q.get('to'), amount = q.get('amount'), memo = q.get('memo') || '', label = q.get('label') || '';
+  if (label) $('payLabel').textContent = label;
+  $('payAmount').textContent = amount;
+  $('payTo').textContent = to;
+  $('payMemo').textContent = memo || '—';
+  const uri = sep7(to, amount, memo, label);
+  $('paySep7').textContent = uri; $('paySep7').href = uri;
+  $('payQr').src = '/api/qr.svg?text=' + encodeURIComponent(uri);
+
+  async function check() {
+    $('status').textContent = 'checking…'; $('status').className = 'badge unpaid';
+    const p = new URLSearchParams({to, amount}); if (memo) p.set('memo', memo);
+    const r = await (await fetch('/api/verify?' + p)).json();
+    if (r.paid) {
+      $('status').textContent = '✓ PAID'; $('status').className = 'badge paid';
+      $('txInfo').innerHTML = 'Tx: <a target="_blank" href="' + r.tx.explorer_url + '">' + r.tx.tx_hash + '</a>';
+    } else {
+      $('status').textContent = 'not paid yet'; $('status').className = 'badge unpaid';
+      $('txInfo').textContent = r.error || '';
+    }
+  }
+  $('recheck').onclick = check; check();
+  $('verifyHash').onclick = async () => {
+    const p = new URLSearchParams({hash: $('hash').value.trim(), to, amount});
+    if (memo) p.set('memo', memo);
+    const r = await (await fetch('/api/verify?' + p)).json();
+    $('verifyOut').textContent = JSON.stringify(r, null, 2);
+  };
+} else {
+  $('create').classList.remove('hidden');
+  $('createBtn').onclick = async () => {
+    $('createErr').textContent = '';
+    const body = {destination: $('destination').value.trim(), amount: $('amount').value.trim(),
+                  memo: $('memo').value.trim(), label: $('label').value.trim()};
+    const resp = await fetch('/api/create', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                             body: JSON.stringify(body)});
+    const r = await resp.json();
+    if (!resp.ok) { $('createErr').textContent = (r.errors || [r.error]).join('; '); return; }
+    $('result').classList.remove('hidden');
+    $('shareLink').innerHTML = '<a href="' + r.share_link + '">' + r.share_link + '</a>';
+    $('sep7').textContent = r.sep7_uri;
+    $('qr').src = '/api/qr.svg?text=' + encodeURIComponent(r.sep7_uri);
+  };
+}
+</script>
+</body>
+</html>
