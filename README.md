@@ -18,7 +18,7 @@ paid on Stellar testnet and watch the page verify it live against Horizon:
 [1.5 XLM demo](https://ethenxuy.github.io/stellar-orbitpay/?to=GADGYZQJAL4Z5VKCE6EVKGIRU6JMZUMYSMZQP4WNLE7GSYE5KEDFDFXX&amount=1.5&memo=orbitpay-demo-1&label=OrbitPay+live+demo+invoice)
 · [1 USDC demo](https://ethenxuy.github.io/stellar-orbitpay/?to=GCMRJYGLSBWVQYVBQHQ2TTDKKN4ILTYB5ZTOAJTRA3NJNOYTSNB6XBOF&amount=1&memo=orbitpay-usdc-1&asset_code=USDC&asset_issuer=GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5&label=OrbitPay+live+USDC+demo+invoice)
 
-**🎬 Demo video (78s, voiceover + subtitles):** <VIDEO_URL>
+**🎬 Demo video (78s, voiceover + subtitles):** https://github.com/ethenxuy/stellar-orbitpay/releases/download/v1.0/orbitpay-demo-v2.mp4
 
 | 1. Request | 2. Pay | 3. Verify |
 |---|---|---|
